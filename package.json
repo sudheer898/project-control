@@ -3,5 +3,11 @@
   "version": "1.0.0",
   "private": true,
   "description": "Multi-customer project performance and control dashboard",
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "license": "MIT"
 }

@@ -1,69 +1,117 @@
-# Project Control on Vercel
+# Project Control: Multi-Customer Project Performance Dashboard
 
-Your multi-customer project dashboard as a Vercel app with password login.
+[![Tests](https://github.com/sudheer898/project-control/actions/workflows/ci.yml/badge.svg)](https://github.com/sudheer898/project-control/actions/workflows/ci.yml)
+[![Live demo](https://img.shields.io/badge/demo-live-1c5fd0)](https://project-control-phi.vercel.app/demo)
+![Node](https://img.shields.io/badge/Node.js-18%2B-339933?logo=nodedotjs&logoColor=white)
+![Vercel](https://img.shields.io/badge/deploy-Vercel-000?logo=vercel)
+![Dependencies](https://img.shields.io/badge/dependencies-0-brightgreen)
+![License](https://img.shields.io/badge/license-MIT-green)
 
-- **Hosting:** Vercel serves the app; a free **Upstash Redis** database (added from Vercel's Storage tab) keeps your projects, saves and attachments.
-- **No dependencies:** there are no npm packages and no build step.
-- **Your data is included:** the IB and "constructions" projects are loaded into the database on the first visit.
+A web app for tracking projects across several customers: schedule, progress, budget, risks and
+reports, in one place. It uses **earned value management (EVM)** to show whether a project is
+ahead or behind on time and cost. It also produces customer-ready reports in **English, French or
+Hindi**, and it runs on Vercel with **no npm dependencies and no build step**.
 
-## What's in the folder
+### ▶ [Open the live demo](https://project-control-phi.vercel.app/demo)
+
+Read-only, with fictional sample data. No password needed.
+
+![Dashboard](docs/dashboard.png)
+
+## Features
+
+| Area | What you get |
+| --- | --- |
+| **Dashboard** | KPIs (progress, budget, next milestone, overdue tasks), planned vs actual progress, schedule, status mix, work by team, auto-generated insights |
+| **Planning** | Phases, tasks with dependencies, milestones, owners, and an interactive **Gantt chart** with a status-date line |
+| **Financials** | **Earned value**: PV, EV, AC, SPI, CPI, EAC, ETC and VAC; cumulative cost curve; spend by category |
+| **Risks & issues** | Probability × impact heat map, owners, actions, customer-visible flag |
+| **Reports** | PDF, Word, Excel and CSV generated **in the browser**, in English / Français / हिन्दी |
+| **Two audiences** | *Internal* view with full costs, or a *Customer* view that hides internal figures |
+| **Multi-customer** | Switch between projects and start new ones from templates |
+| **Documents** | Attach PDFs, images and CSVs (up to 4 MB) to a project |
+| **Collaboration** | Shared storage, with conflict detection when two people save at once |
+
+| Financials (earned value) | Gantt chart |
+| --- | --- |
+| ![Financials](docs/financials.png) | ![Gantt](docs/gantt.png) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    B["Browser<br/>app/index.html<br/>(charts, EVM, PDF/Word/Excel export)"] -->|HTTPS + signed cookie| F["Vercel serverless function<br/>api/server.js"]
+    F -->|REST| R[("Upstash Redis<br/>projects · revisions · attachments")]
+    F -->|demo session| D["seed/demo/<br/>fictional data (read-only)"]
+    F -->|first run| S["seed/data/<br/>starting data"]
+```
+
+- **One serverless function** handles login, the app page, data, saving and attachments.
+  `vercel.json` routes every URL through it, so nothing is public without a session.
+- **The app is a single HTML file.** Charts are hand-written SVG, and reports are built in the
+  browser, including `.docx` and `.xlsx` written as Office Open XML. No libraries are used.
+- **Storage:** Upstash Redis over its REST API. Saves are atomic `MULTI/EXEC` transactions with a
+  revision counter (optimistic locking), so concurrent edits never silently overwrite each other.
+
+## Security
+
+| Control | How |
+| --- | --- |
+| Authentication | Editor and viewer passwords, compared in constant time |
+| Sessions | HMAC-SHA256-signed cookies: `HttpOnly`, `SameSite=Lax`, `Secure` on HTTPS, 12 h expiry |
+| Brute force | 10 failed logins per 15 minutes per IP, plus a fixed delay on each failure |
+| Authorisation | Only editors can save or upload; viewers and the demo are read-only |
+| **Demo isolation** | Demo sessions read only `seed/demo/` (fictional data). They cannot reach real projects, saves or attachments, and they expire after 2 h |
+| Input validation | Allow-listed data paths (regex), JSON validated on save, MIME allow-list and 4 MB cap for uploads, path-traversal guard |
+| CSRF | Writes need a custom `X-Requested-With` header and a same-site cookie |
+| Headers | Strict CSP, `X-Frame-Options: DENY`, HSTS, `nosniff`, `Referrer-Policy` |
+
+Covered by tests in [`test/server.test.js`](test/server.test.js): login, forged cookies, demo
+isolation, read-only roles, path traversal and security headers.
+
+## Run locally
+
+```bash
+git clone https://github.com/sudheer898/project-control
+cd project-control
+npm test                         # 9 tests, no install needed (Node 18+)
+npx vercel dev                   # or deploy to Vercel (below)
+```
+
+## Deploy on Vercel
+
+1. **Import** the repository at <https://vercel.com/new> (Framework preset: *Other*, no build command).
+2. **Environment variables** (see [`.env.example`](.env.example)):
+   - `DASH_EDITOR_PASSWORD`: password for people who edit;
+   - `DASH_SECRET`: a long random string that signs sessions;
+   - `DASH_VIEWER_PASSWORD`: optional, for read-only users;
+   - `DASH_DEMO`: optional, set to `off` to hide the public demo.
+3. **Storage → Create Database → Upstash for Redis** (free plan), connected to the project.
+   This adds `KV_REST_API_URL` and `KV_REST_API_TOKEN`.
+4. **Redeploy.** On the first visit, the starting data in `seed/data/` is copied into the database.
+
+Until the database is connected, the app still opens and shows the data, but saving is switched off.
+
+## Repository layout
 
 | Path | Purpose |
-|---|---|
-| `api/server.js` | The serverless function: login, app page, data, saving, attachments |
-| `app/index.html` | The dashboard |
-| `seed/data/` | Starting data, copied into the database on first use |
-| `vercel.json` | Sends every URL to the function, so nothing is public without a login |
-| `.env.example` | The settings to add in Vercel |
+| --- | --- |
+| `api/server.js` | Serverless function: auth, sessions, data API, uploads, security headers |
+| `app/index.html` | The dashboard (UI, charts, EVM calculations, report generation, 3 languages) |
+| `seed/data/` | Starting data, copied into Redis on first use |
+| `seed/demo/` | Fictional sample data for the public demo |
+| `test/` | Node built-in test runner suite |
+| `vercel.json` | Routes all traffic through the function |
 
-## Deploy in 4 steps
+## Skills demonstrated
 
-### 1. Put the folder on GitHub
-1. Create a **private** repository on <https://github.com/new>, for example `project-control`.
-2. Click **uploading an existing file**.
-3. Drag in everything inside this folder: `api`, `app`, `seed`, `vercel.json`, `package.json`, `README.md`, `.gitignore`, `.env.example`.
-4. Click **Commit changes**.
+`JavaScript` · `Node.js` · `Serverless (Vercel)` · `Redis` · `Web security (auth, sessions, CSP)` ·
+`Earned value management` · `Data visualisation (SVG)` · `Report generation (PDF/DOCX/XLSX)` ·
+`Internationalisation` · `Automated testing` · `CI/CD`
 
-### 2. Import it in Vercel
-1. Go to <https://vercel.com/new>, sign in with GitHub and import the repository.
-2. Leave **Framework Preset** as **Other**, and leave the build settings empty.
-3. Open **Environment Variables** and add:
-   - `DASH_EDITOR_PASSWORD`: a long password for people who edit
-   - `DASH_SECRET`: a long random string (for example from <https://www.uuidgenerator.net/>, joined twice)
-   - `DASH_VIEWER_PASSWORD`: optional, for read-only team members
-4. Click **Deploy**.
+---
 
-### 3. Add the database
-1. In your project, open **Storage → Create Database → Upstash → Upstash for Redis** (free plan).
-2. Pick a region close to your users.
-3. Connect it to the project for **Production** (and **Preview** if you like). Vercel adds `KV_REST_API_URL` and `KV_REST_API_TOKEN` automatically.
+**Author:** Jogi Sudheer Reddy, MSc Data Science & Cybersecurity, ESAIP School of Engineering ·
+[GitHub @sudheer898](https://github.com/sudheer898)
 
-### 4. Redeploy
-Go to **Deployments**, open the latest one, choose **⋯ → Redeploy**, then open your `https://YOUR-PROJECT.vercel.app` address and sign in.
-
-Until the database is connected, the dashboard opens and shows your data but saving is switched off, and a message says so.
-
-## Using it
-
-- **Saving:** **Save changes** stores to the database, so everyone who signs in sees the same numbers. If two people save at the same time, the second is asked to reload rather than overwrite.
-- **Projects:** add a customer with **Projects → Start a new project**, and switch customers with the selector at the top.
-- **Attachments:** PDF, images, CSV or text, up to **4 MB** each (Vercel's request limit).
-- **Reports:** PDF, Word, Excel and CSV are generated in the browser, in English, French or Hindi.
-- **AI Assistant:** the built-in assistant answers standard questions and makes simple edits.
-- **Customers:** don't give them the password. Send them the **Customer copy** reports as PDF.
-
-## Updating later
-
-- **New dashboard version:** replace `app/index.html` in GitHub. Vercel redeploys automatically and your data stays in the database.
-- **Change a password:** edit the environment variable in Vercel and redeploy. Everyone has to sign in again.
-
-## Security notes
-
-- **Login required:** every page, data file and attachment needs a login. `vercel.json` routes all URLs through the function, so nothing is served publicly.
-- **Built-in protections:**
-  - Signed sessions that expire after 12 hours (`DASH_SESSION_HOURS` changes this).
-  - Login rate limit: 10 failed tries per 15 minutes per address.
-  - Saving needs the editor password; only approved data paths and file types are accepted.
-  - HTTPS and browser security headers are set.
-- **Private repository:** keep the GitHub repository private, because it contains your starting data.
-- **Backups:** Upstash keeps the data. For an extra copy, download reports and the Excel workbooks regularly.
+Released under the [MIT License](LICENSE).

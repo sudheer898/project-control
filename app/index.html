@@ -2817,7 +2817,7 @@ function renderShell(){
   if (!isInternal()){ chip.className = 'chip cust'; chip.textContent = t('Read-only preview'); btn.hidden = true; }
   else if (dirty){ chip.className = 'chip dirty'; chip.textContent = readOnly ? t('Edits not saved (view only)') : t('Unsaved changes'); btn.hidden = readOnly; btn.textContent = t('Save changes'); }
   else { chip.className = 'chip ok'; chip.textContent = p.savedAt ? t('Saved {d}', {d: fmt(p.savedAt.slice(0,10))}) : t('Saved'); btn.hidden = true; }
-  $('#sideFoot').innerHTML = esc(`${S.tasks.length} ${t('Tasks').toLowerCase()} · ${S.phases.length} ${t('Phases').toLowerCase()}`) + (serverMode ? `<br>${esc(t(serverMode.role === 'editor' ? 'Signed in as editor' : 'Signed in as viewer (read-only)'))} · <a href="logout" style="color:inherit">${esc(t('Sign out'))}</a>` : '');
+  $('#sideFoot').innerHTML = esc(`${S.tasks.length} ${t('Tasks').toLowerCase()} · ${S.phases.length} ${t('Phases').toLowerCase()}`) + (serverMode ? `<br>${esc(serverMode.demo ? t('Demo · fictional sample data') : t(serverMode.role === 'editor' ? 'Signed in as editor' : 'Signed in as viewer (read-only)'))} · <a href="logout" style="color:inherit">${esc(t(serverMode.demo ? 'Exit demo' : 'Sign out'))}</a>` : '');
   renderProjSelect();
   $('#nav').innerHTML = navItems().map(([k,l,ic]) => `<a href="#${k}" ${k===view?'aria-current="page"':''}>${ic}<span>${esc(t(l))}</span></a>`).join('');
 }
