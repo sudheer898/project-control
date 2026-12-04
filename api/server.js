@@ -10,6 +10,9 @@
  *   KV_REST_API_URL / KV_REST_API_TOKEN            added automatically when you connect
  *   (or UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN)   Upstash Redis to the project.
  *   DASH_SESSION_HOURS     optional, default 12.
+ *   DASH_DEMO              optional. Set to "off" to hide the public demo. The demo is a
+ *                          read-only session that only ever sees the fictional sample data
+ *                          in seed/demo/, never the real projects, saves or attachments.
  * No npm packages are needed.
  */
 const fs = require('fs');
@@ -21,6 +24,8 @@ const EDITOR_PW = process.env.DASH_EDITOR_PASSWORD || '';
 const VIEWER_PW = process.env.DASH_VIEWER_PASSWORD || '';
 const SECRET = process.env.DASH_SECRET || crypto.createHash('sha256').update('pc-session|' + EDITOR_PW + '|' + VIEWER_PW).digest('hex');
 const SESSION_HOURS = Number(process.env.DASH_SESSION_HOURS) || 12;
+const DEMO_ENABLED = String(process.env.DASH_DEMO || 'on').toLowerCase() !== 'off';
+const DEMO_HOURS = 2;
 const KV_URL = (process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL || '').replace(/\/$/, '');
 const KV_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN || '';
 const HAS_KV = !!(KV_URL && KV_TOKEN);
@@ -72,12 +77,16 @@ async function readData(rel) {
   const p = path.join(ROOT, 'seed', ...rel.split('/'));
   return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
 }
+function readDemo(rel) {
+  const p = path.join(ROOT, 'seed', 'demo', ...rel.split('/'));
+  return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : null;
+}
 async function getRev() { return HAS_KV ? Number(await kv(['GET', 'pc:rev'])) || 0 : 0; }
 
 /* ---------------- sessions ---------------- */
 const sign = s => crypto.createHmac('sha256', SECRET).update(s).digest('hex');
-function makeSession(role) {
-  const payload = Buffer.from(JSON.stringify({ r: role, e: Math.floor(Date.now() / 1000 + SESSION_HOURS * 3600) })).toString('base64url');
+function makeSession(role, hours = SESSION_HOURS) {
+  const payload = Buffer.from(JSON.stringify({ r: role, e: Math.floor(Date.now() / 1000 + hours * 3600) })).toString('base64url');
   return payload + '.' + sign(payload);
 }
 function readSession(req) {
@@ -87,7 +96,7 @@ function readSession(req) {
   if (i < 0) return null;
   const payload = token.slice(0, i), sig = token.slice(i + 1), want = sign(payload);
   if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
-  try { const d = JSON.parse(Buffer.from(payload, 'base64url').toString()); return d.e > Date.now() / 1000 && (d.r === 'editor' || d.r === 'viewer') ? d.r : null; } catch { return null; }
+  try { const d = JSON.parse(Buffer.from(payload, 'base64url').toString()); return d.e > Date.now() / 1000 && (d.r === 'editor' || d.r === 'viewer' || (d.r === 'demo' && DEMO_ENABLED)) ? d.r : null; } catch { return null; }
 }
 const same = (a, b) => { const x = crypto.createHash('sha256').update(String(a)).digest(), y = crypto.createHash('sha256').update(String(b)).digest(); return crypto.timingSafeEqual(x, y); };
 
@@ -128,11 +137,15 @@ input{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:9p
 input:focus{outline:2px solid var(--accent);border-color:transparent}
 button{margin-top:16px;width:100%;padding:11px;border:0;border-radius:9px;background:var(--accent);color:#fff;font:inherit;font-weight:600;cursor:pointer}
 .err{color:var(--bad);font-size:13px;margin-top:12px;min-height:1em}
+.demo{margin-top:18px;padding-top:16px;border-top:1px solid var(--line);display:grid;gap:2px;text-align:center;font-size:13.5px}
+.demo span{color:var(--muted)}.demo a{color:var(--accent);font-weight:600;text-decoration:none}.demo small{color:var(--muted);font-size:12px}
 </style></head><body><form class="card" method="post" action="/login">
 <div class="mono">PC</div><h1>Project Control</h1><p>Sign in · Connexion · साइन इन</p>
 <label for="pw">Password / Mot de passe / पासवर्ड</label><input id="pw" name="password" type="password" autocomplete="current-password" autofocus required>
-<button type="submit">Sign in</button><div class="err">__ERR__</div></form></body></html>`;
-const loginPage = (res, status, err) => send(res, status, LOGIN_HTML.replace('__ERR__', err || ''), 'text/html; charset=utf-8');
+<button type="submit">Sign in</button><div class="err">__ERR__</div>__DEMO__</form></body></html>`;
+const DEMO_LINK = `<div class="demo"><span>No password?</span><a href="/demo">Explore the demo →</a><small>Read-only, with fictional sample data</small></div>`;
+const loginPage = (res, status, err) => send(res, status,
+  LOGIN_HTML.replace('__ERR__', err || '').replace('__DEMO__', DEMO_ENABLED ? DEMO_LINK : ''), 'text/html; charset=utf-8');
 
 let APP_HTML = null;
 const appHtml = () => APP_HTML || (APP_HTML = fs.readFileSync(path.join(ROOT, 'app', 'index.html')));
@@ -163,12 +176,28 @@ module.exports = async function handler(req, res) {
       const cookie = `${COOKIE}=${makeSession(role)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${Math.floor(SESSION_HOURS * 3600)}${isHttps(req) ? '; Secure' : ''}`;
       return redirect(res, '/', { 'Set-Cookie': cookie });
     }
+    if (p === '/demo') {
+      if (!DEMO_ENABLED) return redirect(res, '/login');
+      const cookie = `${COOKIE}=${makeSession('demo', DEMO_HOURS)}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${DEMO_HOURS * 3600}${isHttps(req) ? '; Secure' : ''}`;
+      return redirect(res, '/', { 'Set-Cookie': cookie });
+    }
     if (p === '/logout') return redirect(res, '/login', { 'Set-Cookie': `${COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0` });
 
     const role = readSession(req);
     if (!role) {
       if (p.startsWith('/api/') || p.startsWith('/data/') || p.startsWith('/_blob/')) return json(res, 401, { error: 'Sign in required' });
       return redirect(res, '/login');
+    }
+
+    // Demo sessions are isolated: read-only, sample data only, no attachments.
+    if (role === 'demo') {
+      if (p === '/api/me') return json(res, 200, { role: 'viewer', demo: true, rev: 0, storage: false });
+      if (p.startsWith('/api/') || p.startsWith('/_blob/')) return json(res, 403, { error: 'Not available in the demo' });
+      if (p.startsWith('/data/')) {
+        const rel = p.slice(1);
+        const content = DATA_PATH.test(rel) ? readDemo(rel) : null;
+        return content == null ? send(res, 404, 'Not found') : send(res, 200, content, 'application/json; charset=utf-8');
+      }
     }
 
     if (p === '/api/me') return json(res, 200, { role, rev: await getRev(), storage: HAS_KV });
